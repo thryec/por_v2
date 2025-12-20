@@ -1,6 +1,5 @@
 use anyhow::Result;
 use plonky2::field::types::Field;
-use plonky2::hash::hash_types::{HashOut, HashOutTarget};
 use plonky2::iop::target::Target;
 use plonky2::iop::witness::{PartialWitness, WitnessWrite};
 use plonky2::plonk::circuit_builder::CircuitBuilder;
@@ -15,6 +14,8 @@ use crate::config::*;
 #[derive(Clone, Debug)]
 pub struct Account {
     asset_balances: Vec<Target>,
+    userhash: [Target; 4],
+    nonce: Target,
     equity: Target,
 }
 
@@ -22,7 +23,6 @@ pub struct Account {
 pub struct BatchCircuit {
     asset_prices_target: Vec<Target>,
     account_targets: Vec<Account>,
-    leaf_hashes: Vec<HashOutTarget>,
     pub circuit_data: CircuitData<F, C, D>,
 }
 
@@ -40,12 +40,16 @@ impl BatchCircuit {
 
         let asset_prices_target = builder.add_virtual_targets(asset_count);
 
-        // create targets for each leaf
+        // create targets for each account
         for _ in 0..BATCH_SIZE {
             let asset_balances = builder.add_virtual_targets(asset_count);
+            let userhash = builder.add_virtual_target_arr::<4>();
+            let nonce = builder.add_virtual_target();
 
             let account = Account {
                 asset_balances,
+                userhash,
+                nonce,
                 equity: builder.zero(),
             };
             accounts.push(account);
@@ -88,17 +92,15 @@ impl BatchCircuit {
             builder.connect(sum, *total_value);
         }
 
-        // leaf hashes to calculate root hash
-        let leaf_hashes = builder.add_virtual_hashes(BATCH_SIZE);
-
-        // calculate root hash by concatenating all leaf hashes
-        let concat_hashes = leaf_hashes.iter().fold(Vec::new(), |mut acc, hash| {
-            acc.push(hash.elements[0]);
-            acc.push(hash.elements[1]);
-            acc.push(hash.elements[2]);
-            acc.push(hash.elements[3]);
-            acc
-        });
+        // compute leaf hashes in-circuit from (balances, userhash, nonce)
+        let mut concat_hashes = Vec::new();
+        for account in &accounts {
+            let mut hash_input: Vec<Target> = account.asset_balances.clone();
+            hash_input.extend_from_slice(&account.userhash);
+            hash_input.push(account.nonce);
+            let leaf_hash = builder.hash_n_to_hash_no_pad::<H>(hash_input);
+            concat_hashes.extend_from_slice(&leaf_hash.elements);
+        }
 
         let root_hash = builder.hash_n_to_hash_no_pad::<H>(concat_hashes);
 
@@ -111,7 +113,6 @@ impl BatchCircuit {
 
         BatchCircuit {
             asset_prices_target,
-            leaf_hashes,
             account_targets: accounts,
             circuit_data: circuit,
         }
@@ -121,44 +122,32 @@ impl BatchCircuit {
         &self,
         asset_prices: &[u64],
         accounts: &[Vec<i64>],
-        leaf_hashes: &[HashOut<F>],
+        userhashes: &[String],
+        nonces: &[u64],
     ) -> Result<ProofWithPublicInputs<F, C, D>> {
+        anyhow::ensure!(accounts.len() == BATCH_SIZE, "accounts.len() must equal BATCH_SIZE");
+        anyhow::ensure!(userhashes.len() == BATCH_SIZE, "userhashes.len() must equal BATCH_SIZE");
+        anyhow::ensure!(nonces.len() == BATCH_SIZE, "nonces.len() must equal BATCH_SIZE");
+
         let mut pw = PartialWitness::<F>::new();
 
-        // check if accounts length is equal to BATCH_SIZE
-        assert!(
-            accounts.len() == BATCH_SIZE,
-            "The number of accounts must be equal to BATCH_SIZE"
-        );
+        let asset_prices_f: Vec<F> = asset_prices.iter().map(|&p| F::from_canonical_u64(p)).collect();
+        pw.set_target_arr(&self.asset_prices_target, &asset_prices_f)?;
 
-        // convert the asset prices to Numeric Field
-        let asset_prices: Vec<F> = asset_prices
-            .iter()
-            .map(|&p| F::from_canonical_u64(p))
-            .collect();
-
-        // convert the account balances to Numeric Field
-        let account_balances: Vec<Vec<F>> = accounts
-            .iter()
-            .map(|account| {
-                account
-                    .iter()
-                    .map(|&b| F::from_noncanonical_i64(b))
-                    .collect()
-            })
-            .collect();
-
-        // set the asset prices
-        pw.set_target_arr(&self.asset_prices_target, asset_prices.as_slice())?;
-
-        // set account targets
         for (i, account) in self.account_targets.iter().enumerate() {
-            pw.set_target_arr(&account.asset_balances, account_balances[i].as_slice())?;
-        }
+            let balances_f: Vec<F> = accounts[i].iter().map(|&b| F::from_noncanonical_i64(b)).collect();
+            pw.set_target_arr(&account.asset_balances, &balances_f)?;
 
-        // set leaf hashes
-        for (i, leaf_hash) in self.leaf_hashes.iter().enumerate() {
-            pw.set_hash_target(*leaf_hash, leaf_hashes[i])?;
+            // userhash: 64 hex chars -> 4 field elements
+            anyhow::ensure!(userhashes[i].len() == 64, "userhash must be 64 hex chars");
+            for j in 0..4 {
+                let hex = &userhashes[i][j * 16..(j + 1) * 16];
+                let num = u64::from_str_radix(hex, 16)
+                    .map_err(|e| anyhow::anyhow!("invalid hex in userhash: {}", e))?;
+                pw.set_target(account.userhash[j], F::from_canonical_u64(num))?;
+            }
+
+            pw.set_target(account.nonce, F::from_canonical_u64(nonces[i]))?;
         }
 
         let mut timing = TimingTree::new("prove", Level::Trace);
@@ -168,7 +157,6 @@ impl BatchCircuit {
             pw,
             &mut timing,
         )?;
-
         timing.print();
 
         Ok(proof)
@@ -176,24 +164,17 @@ impl BatchCircuit {
 
     pub fn prove_empty(&self, asset_prices: &[u64]) -> ProofWithPublicInputs<F, C, D> {
         let mut pw = PartialWitness::<F>::new();
+        let asset_count = self.asset_prices_target.len();
 
-        let assset_count = self.asset_prices_target.len();
+        let asset_prices_f: Vec<F> = asset_prices.iter().map(|&p| F::from_canonical_u64(p)).collect();
+        pw.set_target_arr(&self.asset_prices_target, &asset_prices_f).unwrap();
 
-        // convert asset_prices to Field vector and set the asset prices
-        let asset_prices: Vec<F> = asset_prices
-            .iter()
-            .map(|&p| F::from_canonical_u64(p))
-            .collect();
-        pw.set_target_arr(&self.asset_prices_target, &asset_prices).unwrap();
-
-        // set account targets
         for account in self.account_targets.iter() {
-            pw.set_target_arr(&account.asset_balances, vec![F::from_noncanonical_i64(0); assset_count].as_slice()).unwrap();
-        }
-
-        // set leaf hashes
-        for leaf_hash in self.leaf_hashes.iter() {
-            pw.set_hash_target(*leaf_hash, HashOut::<F>::default()).unwrap();
+            pw.set_target_arr(&account.asset_balances, &vec![F::ZERO; asset_count]).unwrap();
+            for j in 0..4 {
+                pw.set_target(account.userhash[j], F::ZERO).unwrap();
+            }
+            pw.set_target(account.nonce, F::ZERO).unwrap();
         }
 
         let mut timing = TimingTree::new("prove empty batch", Level::Trace);
@@ -203,7 +184,6 @@ impl BatchCircuit {
             pw,
             &mut timing,
         ).unwrap();
-
         timing.print();
 
         proof

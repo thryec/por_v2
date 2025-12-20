@@ -191,24 +191,24 @@ pub fn prove_global(mut ledger: Ledger) -> Result<(FinalProof, MerkleTree, Vec<u
         let circuit_ref = &batch_circuit;
         let batch_time = Instant::now();
 
-        // calculate each account hash (leafs)
+        // collect userhashes and nonces for this batch
+        let mut batch_userhashes = Vec::new();
+        let mut batch_nonces = Vec::new();
         let mut leaf_hashes = Vec::new();
         for i in 0..chunk.len() {
             let userhash = ledger.hashes[count * BATCH_SIZE + i].clone();
-            let balances = chunk[i].clone();
-
-            // generate a random nonce as security against brute force attacks to discover user balances
-            // MAKE SURE THIS ITERATION IS NOT PARALLELIZED, OTHERWISE THE NONCES VECTOR
-            // WILL NOT BE ORDERED CORRECTLY
             let nonce = rand::random::<u64>();
             account_nonces.push(nonce);
 
-            let hash = hash_account(&balances, userhash, nonce);
+            let hash = hash_account(&chunk[i], &userhash, nonce);
             leaf_hashes.push(hash);
+
+            batch_userhashes.push(userhash);
+            batch_nonces.push(nonce);
         }
 
         let proof = circuit_ref
-            .prove_batch_circuit(&ledger.asset_prices, chunk, &leaf_hashes)
+            .prove_batch_circuit(&ledger.asset_prices, chunk, &batch_userhashes, &batch_nonces)
             .unwrap();
 
         // add to the merkle tree leafs

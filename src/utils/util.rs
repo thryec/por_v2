@@ -75,27 +75,18 @@ pub fn hash_n_subhashes<F: RichField + Extendable<D>, const D: usize>(
     PoseidonHash::hash_no_pad(inputs.as_slice())
 }
 
-// hash account balances and userhash
-pub fn hash_account(balances: &Vec<i64>, userhash: String, nonce: u64) -> HashOut<F> {
-    // convert everything to Field
-    let mut hash_input = Vec::new();
-    for balance in balances {
-        hash_input.push(F::from_noncanonical_i64(*balance));
+// hash account: Poseidon([balances, userhash, nonce])
+pub fn hash_account(balances: &[i64], userhash: &str, nonce: u64) -> HashOut<F> {
+    let mut hash_input: Vec<F> = balances.iter().map(|&b| F::from_noncanonical_i64(b)).collect();
+
+    // userhash: 64 hex chars -> 4 field elements (16 chars each)
+    for j in 0..4 {
+        let num = u64::from_str_radix(&userhash[j * 16..(j + 1) * 16], 16).unwrap();
+        hash_input.push(F::from_canonical_u64(num));
     }
 
-    // convert hex hash to vec of u64
-    let mut hash_input_hex = Vec::new();
-    for i in (0..userhash.len()).step_by(16) {
-        let hex = &userhash[i..i + 16];
-        let num = u64::from_str_radix(hex, 16).unwrap();
-        hash_input_hex.push(F::from_canonical_u64(num));
-    }
-
-    // convert nonce to Field
-    let nonce_field = F::from_canonical_u64(nonce);
-    hash_input.push(nonce_field);
-
-    PoseidonHash::hash_no_pad(hash_input.as_slice())
+    hash_input.push(F::from_canonical_u64(nonce));
+    PoseidonHash::hash_no_pad(&hash_input)
 }
 
 // convert HashOut elements to hash bytes
