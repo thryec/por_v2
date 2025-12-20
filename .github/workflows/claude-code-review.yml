@@ -40,18 +40,39 @@ jobs:
             REPO: ${{ github.repository }}
             PR NUMBER: ${{ github.event.pull_request.number }}
 
-            Please review this pull request and provide feedback on:
-            - Code quality and best practices
-            - Potential bugs or issues
-            - Performance considerations
-            - Security concerns
-            - Test coverage
+            You are a senior engineer doing a focused code review of this pull request.
 
-            Use the repository's CLAUDE.md for guidance on style and conventions. Be constructive and helpful in your feedback.
+            Review ONLY the changes in this PR and ONLY for critical issues:
+            - Bugs, logic errors, or incorrect behavior
+            - Security vulnerabilities (injection, auth bypass, data exposure)
+            - Performance risks in likely hot paths
+            - Missing or inadequate tests for changed behavior
 
-            Use `gh pr comment` with your Bash tool to leave your review as a comment on the PR.
+            Ignore:
+            - Style, formatting, naming, and minor nits (unless they affect correctness, security, or performance)
+            - Refactoring or "nice-to-have" improvements
+            - Documentation and comments already passing CI/linting
 
-          # See https://github.com/anthropics/claude-code-action/blob/main/docs/usage.md
-          # or https://code.claude.com/docs/en/cli-reference for available options
+            If critical issues exist (must-fix before merge), respond in this format:
+
+            Critical issues:
+            1. [file:line] Short title
+              Type: BUG | SECURITY | PERF | TEST
+              Issue: <1–2 sentences>
+              Impact: <1 sentence>
+              Fix: <1–2 sentences>
+
+            - Max 5 items total.
+            - Keep each issue block to at most 4 short sentences.
+            - Do NOT restate large code blocks or explain basic language concepts.
+
+            If no critical issues, reply with exactly:
+
+            APPROVED ✅ — no critical issues found
+
+            (no additional commentary)
+
+            Keep your response short and scannable. Use concrete, code-level suggestions. Reference CLAUDE.md for project conventions when needed.
+
+            Post your review via `gh pr comment`.
           claude_args: '--allowed-tools "Bash(gh issue view:*),Bash(gh search:*),Bash(gh issue list:*),Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*),Bash(gh pr list:*)"'
-
