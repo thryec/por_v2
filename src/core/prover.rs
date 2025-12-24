@@ -230,7 +230,6 @@ pub fn prove_global_with_nonces(
         let mut leaf_hashes = Vec::new();
         for i in 0..chunk.len() {
             let userhash = ledger.hashes[count * BATCH_SIZE + i].clone();
-            let balances = chunk[i].clone();
 
             // Use provided nonce or generate random one as security against brute force attacks
             // Note: This loop must remain sequential (not parallelized) to maintain the

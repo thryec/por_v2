@@ -81,15 +81,15 @@ pub fn prove_from_data_with_nonces(
     nonces: Vec<u64>,
     output_dir: Option<&str>,
 ) -> Result<(FinalProof, MerkleTree, Vec<u64>)> {
-    let (final_proof, merkle_tree, _) = prove_global_with_nonces(ledger, Some(nonces.clone()))?;
+    let (final_proof, merkle_tree, actual_nonces) = prove_global_with_nonces(ledger, Some(nonces))?;
 
     if let Some(output_dir) = output_dir {
         std::fs::write(format!("{}/final_proof.json", output_dir), serde_json::to_string(&final_proof)?)?;
         std::fs::write(format!("{}/merkle_tree.json", output_dir), serde_json::to_string(&merkle_tree)?)?;
-        std::fs::write(format!("{}/private_nonces.json", output_dir), serde_json::to_string(&nonces)?)?;
+        std::fs::write(format!("{}/private_nonces.json", output_dir), serde_json::to_string(&actual_nonces)?)?;
     }
 
-    Ok((final_proof, merkle_tree, nonces))
+    Ok((final_proof, merkle_tree, actual_nonces))
 }
 
 /// Build a Poseidon Merkle tree without generating a ZK proof (fast path).
