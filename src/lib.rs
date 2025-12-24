@@ -137,11 +137,19 @@ pub fn build_tree_only(ledger: &Ledger, nonces: &[u64]) -> Result<(MerkleTree, V
 
     let mut tree = MerkleTree::new_from_leafs(leaf_nodes, 1, true);
 
+    // Compute empty leaf hash for padding accounts (all-zero balances, zero userhash, zero nonce)
+    // This matches what the ZK circuit computes for empty accounts
+    let empty_leaf_hash = utils::util::hash_account(
+        &vec![0i64; asset_count],
+        &"0".repeat(ledger.hashes[0].len()),
+        0u64
+    );
+
     // Compute empty batch hash (matches ZK circuit's prove_empty)
-    let zero_hash = HashOut::<F>::default();
+    // This is the hash of BATCH_SIZE empty leaf hashes concatenated
     let mut concat_elements = Vec::new();
     for _ in 0..BATCH_SIZE {
-        concat_elements.extend_from_slice(&zero_hash.elements);
+        concat_elements.extend_from_slice(&empty_leaf_hash.elements);
     }
     let empty_batch_hash = PoseidonHash::hash_no_pad(&concat_elements).to_bytes();
 
