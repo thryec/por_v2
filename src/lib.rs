@@ -211,6 +211,11 @@ pub fn build_tree_only(ledger: &Ledger, nonces: &[u64]) -> Result<(MerkleTree, V
     // Recursively compute internal node hashes
     fn compute_hashes(node: &mut Node) -> Result<()> {
         if let Some(children) = node.children_mut() {
+            if children.is_empty() {
+                return Err(anyhow::anyhow!(
+                    "Internal error: node has children container but no actual children"
+                ));
+            }
             for child in children.iter_mut() {
                 compute_hashes(child)?;
             }
