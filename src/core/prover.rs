@@ -171,6 +171,11 @@ pub fn prove_global_with_nonces(
     let asset_count = ledger.asset_names.len();
     let original_account_count = ledger.hashes.len();
 
+    // Validate ledger is not empty
+    if ledger.hashes.is_empty() {
+        return Err(anyhow::anyhow!("Ledger cannot be empty"));
+    }
+
     // Validate nonces count matches account count before padding
     if let Some(ref nonces) = provided_nonces {
         if nonces.is_empty() {

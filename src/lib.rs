@@ -103,8 +103,8 @@ pub fn build_tree_only(ledger: &Ledger, nonces: &[u64]) -> Result<(MerkleTree, V
     let asset_count = ledger.asset_names.len();
 
     // Validate nonces count matches account count before padding
-    if nonces.is_empty() {
-        return Err(anyhow::anyhow!("Nonces array cannot be empty"));
+    if ledger.hashes.is_empty() || nonces.is_empty() {
+        return Err(anyhow::anyhow!("Ledger and nonces cannot be empty"));
     }
     if nonces.len() != ledger.hashes.len() {
         return Err(anyhow::anyhow!(
