@@ -170,10 +170,25 @@ pub fn build_tree_only(ledger: &Ledger, nonces: &[u64]) -> Result<(MerkleTree, V
     }
     let empty_batch_hash = PoseidonHash::hash_no_pad(&concat_elements).to_bytes();
 
-    // Set empty hash for padding batch nodes
+    // Compute and set hashes for batch nodes
     let batch_depth = tree.depth - 1;
     for node in tree.get_nodes_from_depth(batch_depth) {
-        if node.children_mut().is_none() && node.hash().is_none() {
+        let has_children = node.children_mut().is_some();
+        if has_children {
+            // Populated batch node: hash concatenated leaf hashes
+            let mut concat_elements = Vec::new();
+            if let Some(children) = node.children_mut() {
+                for child in children.iter() {
+                    if let Some(child_hash_bytes) = child.hash() {
+                        let child_hash = HashOut::<F>::from_bytes(child_hash_bytes);
+                        concat_elements.extend_from_slice(&child_hash.elements);
+                    }
+                }
+            }
+            let batch_hash = PoseidonHash::hash_no_pad(&concat_elements).to_bytes();
+            node.set_hash(batch_hash);
+        } else {
+            // Padding batch node: use pre-computed empty hash
             node.set_hash(empty_batch_hash.clone());
         }
     }
