@@ -169,20 +169,28 @@ pub fn build_tree_only(ledger: &Ledger, nonces: &[u64]) -> Result<(MerkleTree, V
     }
 
     // Recursively compute internal node hashes
-    fn compute_hashes(node: &mut Node) {
+    fn compute_hashes(node: &mut Node) -> Result<()> {
         if let Some(children) = node.children_mut() {
             for child in children.iter_mut() {
-                compute_hashes(child);
+                compute_hashes(child)?;
             }
             let children_hashes: Vec<Vec<u8>> = children.iter()
                 .filter_map(|child| child.hash().clone())
                 .collect();
+            if children_hashes.len() != children.len() {
+                return Err(anyhow::anyhow!(
+                    "Internal error: not all child nodes have hashes set ({}/{})",
+                    children_hashes.len(),
+                    children.len()
+                ));
+            }
             if !children_hashes.is_empty() {
                 node.set_hash(utils::util::hash_n_subhashes::<F, D>(&children_hashes).to_bytes());
             }
         }
+        Ok(())
     }
-    compute_hashes(&mut tree.root);
+    compute_hashes(&mut tree.root)?;
 
     let root = tree.root.hash().clone()
         .ok_or_else(|| anyhow::anyhow!("Root hash not computed"))?;

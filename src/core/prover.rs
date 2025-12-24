@@ -228,8 +228,9 @@ pub fn prove_global_with_nonces(
             let balances = chunk[i].clone();
 
             // Use provided nonce or generate random one as security against brute force attacks
-            // MAKE SURE THIS ITERATION IS NOT PARALLELIZED, OTHERWISE THE NONCES VECTOR
-            // WILL NOT BE ORDERED CORRECTLY
+            // Note: This loop must remain sequential (not parallelized) to maintain the
+            // correct index-to-account correspondence in the account_nonces vector.
+            // Parallelization would cause nonces to be pushed in non-deterministic order.
             let nonce = match &provided_nonces {
                 Some(nonces) => nonces[count * BATCH_SIZE + i],
                 None => rand::random::<u64>(),
