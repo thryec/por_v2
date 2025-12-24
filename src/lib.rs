@@ -106,6 +106,9 @@ pub fn build_tree_only(ledger: &Ledger, nonces: &[u64]) -> Result<(MerkleTree, V
     if ledger.hashes.is_empty() || nonces.is_empty() {
         return Err(anyhow::anyhow!("Ledger and nonces cannot be empty"));
     }
+
+    // Store hash length before any modifications
+    let hash_len = ledger.hashes[0].len();
     if nonces.len() != ledger.hashes.len() {
         return Err(anyhow::anyhow!(
             "Nonces count ({}) must match account count ({}) before padding",
@@ -158,7 +161,7 @@ pub fn build_tree_only(ledger: &Ledger, nonces: &[u64]) -> Result<(MerkleTree, V
     // This matches what the ZK circuit computes for empty accounts
     let empty_leaf_hash = utils::util::hash_account(
         &vec![0i64; asset_count],
-        &"0".repeat(ledger.hashes[0].len()),
+        &"0".repeat(hash_len),
         0u64
     );
 
@@ -211,15 +214,16 @@ pub fn build_tree_only(ledger: &Ledger, nonces: &[u64]) -> Result<(MerkleTree, V
             for child in children.iter_mut() {
                 compute_hashes(child)?;
             }
-            let children_hashes: Vec<Vec<u8>> = children.iter()
-                .filter_map(|child| child.hash().clone())
-                .collect();
-            if children_hashes.len() != children.len() {
-                return Err(anyhow::anyhow!(
-                    "Internal error: not all child nodes have hashes set ({}/{})",
-                    children_hashes.len(),
-                    children.len()
-                ));
+            let mut children_hashes = Vec::new();
+            for (i, child) in children.iter().enumerate() {
+                if let Some(hash) = child.hash() {
+                    children_hashes.push(hash.clone());
+                } else {
+                    return Err(anyhow::anyhow!(
+                        "Internal error: child node {} has no hash set",
+                        i
+                    ));
+                }
             }
             if !children_hashes.is_empty() {
                 node.set_hash(utils::util::hash_n_subhashes::<F, D>(&children_hashes).to_bytes());
