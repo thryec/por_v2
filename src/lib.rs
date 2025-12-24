@@ -125,6 +125,15 @@ pub fn build_tree_only(ledger: &Ledger, nonces: &[u64]) -> Result<(MerkleTree, V
     let mut padded_nonces = nonces.to_vec();
     padded_nonces.resize(ledger.hashes.len(), 0u64);
 
+    // Verify nonce padding succeeded
+    if padded_nonces.len() != ledger.hashes.len() {
+        return Err(anyhow::anyhow!(
+            "Internal error: padded nonces length ({}) does not match account count ({})",
+            padded_nonces.len(),
+            ledger.hashes.len()
+        ));
+    }
+
     // Compute leaf hashes
     let leaf_nodes: Vec<Node> = ledger.account_balances.iter()
         .zip(ledger.hashes.iter())
@@ -136,6 +145,14 @@ pub fn build_tree_only(ledger: &Ledger, nonces: &[u64]) -> Result<(MerkleTree, V
         .collect();
 
     let mut tree = MerkleTree::new_from_leafs(leaf_nodes, 1, true);
+
+    // Validate tree structure
+    if tree.depth < 2 {
+        return Err(anyhow::anyhow!(
+            "Internal error: tree depth ({}) must be at least 2 (leaf + batch layers)",
+            tree.depth
+        ));
+    }
 
     // Compute empty leaf hash for padding accounts (all-zero balances, zero userhash, zero nonce)
     // This matches what the ZK circuit computes for empty accounts
