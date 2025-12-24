@@ -199,17 +199,19 @@ pub fn prove_global_with_nonces(
     )?;
 
     // Pad nonces with zeros to match padded accounts (if provided)
-    let provided_nonces = provided_nonces.map(|mut nonces| {
+    let provided_nonces = if let Some(mut nonces) = provided_nonces {
         nonces.resize(ledger.hashes.len(), 0u64);
         if nonces.len() != ledger.hashes.len() {
-            panic!(
+            return Err(anyhow::anyhow!(
                 "Internal error: nonce padding failed - nonces length {} does not match account count {}",
                 nonces.len(),
                 ledger.hashes.len()
-            );
+            ));
         }
-        nonces
-    });
+        Some(nonces)
+    } else {
+        None
+    };
 
     let mut progress = ProveProgress::new(ledger.account_balances.len() / BATCH_SIZE);
 
