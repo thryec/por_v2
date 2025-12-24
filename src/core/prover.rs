@@ -169,6 +169,21 @@ pub fn prove_global_with_nonces(
     provided_nonces: Option<Vec<u64>>,
 ) -> Result<(FinalProof, MerkleTree, Vec<u64>)> {
     let asset_count = ledger.asset_names.len();
+    let original_account_count = ledger.hashes.len();
+
+    // Validate nonces count matches account count before padding
+    if let Some(ref nonces) = provided_nonces {
+        if nonces.is_empty() {
+            return Err(anyhow::anyhow!("Nonces array cannot be empty"));
+        }
+        if nonces.len() != original_account_count {
+            return Err(anyhow::anyhow!(
+                "Nonces count ({}) must match account count ({}) before padding",
+                nonces.len(),
+                original_account_count
+            ));
+        }
+    }
 
     // pad accounts to have a multiple of BATCH_SIZE
     pad_accounts(

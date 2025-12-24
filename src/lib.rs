@@ -102,6 +102,18 @@ pub fn build_tree_only(ledger: &Ledger, nonces: &[u64]) -> Result<(MerkleTree, V
     let mut ledger = ledger.clone();
     let asset_count = ledger.asset_names.len();
 
+    // Validate nonces count matches account count before padding
+    if nonces.is_empty() {
+        return Err(anyhow::anyhow!("Nonces array cannot be empty"));
+    }
+    if nonces.len() != ledger.hashes.len() {
+        return Err(anyhow::anyhow!(
+            "Nonces count ({}) must match account count ({}) before padding",
+            nonces.len(),
+            ledger.hashes.len()
+        ));
+    }
+
     utils::util::pad_accounts(
         &mut ledger.account_balances,
         &mut ledger.hashes,
@@ -118,7 +130,7 @@ pub fn build_tree_only(ledger: &Ledger, nonces: &[u64]) -> Result<(MerkleTree, V
         .zip(ledger.hashes.iter())
         .enumerate()
         .map(|(i, (balances, user_hash))| {
-            let hash = utils::util::hash_account(balances, user_hash.clone(), padded_nonces[i]);
+            let hash = utils::util::hash_account(balances, user_hash, padded_nonces[i]);
             Node::new(Some(hash.to_bytes()))
         })
         .collect();
