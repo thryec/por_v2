@@ -29,6 +29,12 @@ fn handle_client(
                 // prove inclusion with the received hash
                 let hash = buffer.trim(); // Remove newline character
 
+                // Validate hash to prevent path traversal attacks
+                if hash.len() != 64 || !hash.chars().all(|c| c.is_ascii_hexdigit()) {
+                    eprintln!("Invalid hash received: must be 64 hexadecimal characters");
+                    return Err(anyhow::anyhow!("Invalid hash: must be exactly 64 hexadecimal characters [0-9a-fA-F]"));
+                }
+
                 let inclusion_proof =
                     prove_user_inclusion_by_hash(hash.to_string(), merkle_tree, nonces, ledger)?;
 
