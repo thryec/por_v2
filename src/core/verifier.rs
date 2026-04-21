@@ -15,13 +15,23 @@ use plonky2::{
     util::serialization::DefaultGateSerializer,
 };
 
-fn rebuild_root_circuit(asset_count: usize, depth: usize) -> RecursiveCircuit {
+pub fn rebuild_root_circuit(asset_count: usize, depth: usize) -> RecursiveCircuit {
+    // Validate depth to prevent underflow in arithmetic
+    assert!(depth >= 1, "Invalid depth: must be at least 1");
+
     // create the batch circuit
     let batch_circuit = BatchCircuit::new(asset_count);
 
     let mut inner_circuit: CircuitData<F, C, D> = batch_circuit.circuit_data;
+
+    // Handle minimum depth case (tree_depth = 2)
+    if depth == 1 {
+        return RecursiveCircuit::new(&inner_circuit, asset_count);
+    }
+
     let mut root_circuit: Option<RecursiveCircuit> = None;
 
+    // Build recursive circuits up to the root
     // depth - 1 because we already calculated the batch circuit (which is a depth)
     for i in 0..depth - 1 {
         // create the recursive circuit
@@ -107,18 +117,26 @@ pub fn verify_root(final_proof: FinalProof, merkle_tree: MerkleTree) {
 
     // START VERIFICATION
 
+    // Validate tree depth before arithmetic to prevent underflow
+    assert!(
+        final_proof.tree_depth >= 2,
+        "{}",
+        format_error("Invalid tree depth: must be at least 2").as_str()
+    );
+
     // 1. rebuild the root circuit to verify if the digest is the same as specified in the proof file
     // we use depth - 2 because the last depth are the leaves (no circuit)
     log_info!("Rebuilding root circuit... This might take several minutes...");
     let built_root_circuit = rebuild_root_circuit(asset_count, final_proof.tree_depth - 1);
     log_success!("Root circuit rebuilt successfully!");
 
-    assert!(
-        built_root_circuit.circuit_data.verifier_only.circuit_digest
-            == root_verifier_data.verifier_only.circuit_digest,
-        "{}",
-        format_error("Root circuit digest does not match the proof file").as_str(),
-    );
+    // Verify circuit digest to detect tampering
+    if built_root_circuit.circuit_data.verifier_only.circuit_digest
+        != root_verifier_data.verifier_only.circuit_digest
+    {
+        log_warning!("SECURITY: Circuit digest mismatch detected - proof file may be tampered");
+        panic!("{}", format_error("Root circuit digest does not match the proof file"));
+    }
 
     // 2. verify the proof
     log_info!("Verifying final proof...");
@@ -227,17 +245,35 @@ pub fn verify_user_inclusion(final_proof: FinalProof, inclusion_proof: Inclusion
     // print the account information
     print_account_information(&final_proof, &inclusion_proof);
 
-    // TODO: create a CLI flag to rebuild the circuit in user inclusions
-    // 1. verify the proof
-
-    log_info!("Verifying global proof (trusting circuit data inside the file)...");
+    // 1. verify the proof by rebuilding circuit and checking digest
     let root_verifier_data: VerifierCircuitData<F, C, D> = VerifierCircuitData::from_bytes(
         final_proof.root_circuit_verifier_data,
         &DefaultGateSerializer,
     )
     .unwrap();
 
-    root_verifier_data
+    // Validate tree depth before arithmetic to prevent underflow
+    assert!(
+        final_proof.tree_depth >= 2,
+        "{}",
+        format_error("Invalid tree depth: must be at least 2").as_str()
+    );
+
+    log_info!("Rebuilding root circuit to verify digest...");
+    let built_root_circuit = rebuild_root_circuit(asset_count, final_proof.tree_depth - 1);
+    log_success!("Root circuit rebuilt successfully!");
+
+    // Verify circuit digest to detect tampering
+    if built_root_circuit.circuit_data.verifier_only.circuit_digest
+        != root_verifier_data.verifier_only.circuit_digest
+    {
+        log_warning!("SECURITY: Circuit digest mismatch detected - proof file may be tampered");
+        panic!("{}", format_error("Root circuit digest does not match the proof file"));
+    }
+
+    log_info!("Verifying global proof...");
+    built_root_circuit
+        .circuit_data
         .verify(final_proof.proof.clone())
         .unwrap_or_else(|_| { panic!("{}", format_error("Failed to verify proof")) });
     log_success!("Global proof is valid!");
