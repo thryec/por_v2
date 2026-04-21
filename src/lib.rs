@@ -95,7 +95,6 @@ pub fn prove_from_data_with_nonces(
 /// Build a Poseidon Merkle tree without generating a ZK proof (fast path).
 /// Produces the exact same root as prove_global_with_nonces when using the same nonces.
 pub fn build_tree_only(ledger: &Ledger, nonces: &[u64]) -> Result<(MerkleTree, Vec<u8>)> {
-    use plonky2::hash::hash_types::HashOut;
     use plonky2::hash::poseidon::PoseidonHash;
     use plonky2::plonk::config::Hasher;
 
@@ -164,22 +163,11 @@ pub fn build_tree_only(ledger: &Ledger, nonces: &[u64]) -> Result<(MerkleTree, V
     }
     let empty_batch_hash = PoseidonHash::hash_no_pad(&concat_elements).to_bytes();
 
-    // Compute and set hashes for batch nodes
+    // Set hashes for padding batch nodes (no children); populated batch nodes
+    // are handled by compute_hashes which properly errors on missing child hashes.
     let batch_depth = tree.depth - 1;
     for node in tree.get_nodes_from_depth(batch_depth) {
-        if let Some(children) = node.children_mut() {
-            // Populated batch node: hash concatenated leaf hashes
-            let mut concat_elements = Vec::new();
-            for child in children.iter() {
-                if let Some(child_hash_bytes) = child.hash() {
-                    let child_hash = HashOut::<F>::from_bytes(child_hash_bytes);
-                    concat_elements.extend_from_slice(&child_hash.elements);
-                }
-            }
-            let batch_hash = PoseidonHash::hash_no_pad(&concat_elements).to_bytes();
-            node.set_hash(batch_hash);
-        } else {
-            // Padding batch node: use pre-computed empty hash
+        if node.children_mut().is_none() {
             node.set_hash(empty_batch_hash.clone());
         }
     }
