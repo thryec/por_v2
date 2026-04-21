@@ -128,15 +128,6 @@ pub fn build_tree_only(ledger: &Ledger, nonces: &[u64]) -> Result<(MerkleTree, V
     let mut padded_nonces = nonces.to_vec();
     padded_nonces.resize(ledger.hashes.len(), 0u64);
 
-    // Verify nonce padding succeeded
-    if padded_nonces.len() != ledger.hashes.len() {
-        return Err(anyhow::anyhow!(
-            "Internal error: padded nonces length ({}) does not match account count ({})",
-            padded_nonces.len(),
-            ledger.hashes.len()
-        ));
-    }
-
     // Compute leaf hashes
     let leaf_nodes: Vec<Node> = ledger.account_balances.iter()
         .zip(ledger.hashes.iter())

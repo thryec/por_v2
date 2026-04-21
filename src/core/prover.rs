@@ -201,13 +201,6 @@ pub fn prove_global_with_nonces(
     // Pad nonces with zeros to match padded accounts (if provided)
     let provided_nonces = if let Some(mut nonces) = provided_nonces {
         nonces.resize(ledger.hashes.len(), 0u64);
-        if nonces.len() != ledger.hashes.len() {
-            return Err(anyhow::anyhow!(
-                "Internal error: nonce padding failed - nonces length {} does not match account count {}",
-                nonces.len(),
-                ledger.hashes.len()
-            ));
-        }
         Some(nonces)
     } else {
         None
@@ -224,17 +217,6 @@ pub fn prove_global_with_nonces(
 
     let mut merkle_leafs = Vec::new();
     let mut account_nonces = Vec::new();
-
-    // Verify nonce padding succeeded if nonces were provided
-    if let Some(ref nonces) = provided_nonces {
-        if nonces.len() != ledger.hashes.len() {
-            return Err(anyhow::anyhow!(
-                "Internal error: provided nonces length ({}) does not match padded account count ({})",
-                nonces.len(),
-                ledger.hashes.len()
-            ));
-        }
-    }
 
     // split the account into chunks of BATCH_SIZE and prove all chunks
     let mut count = 0;
