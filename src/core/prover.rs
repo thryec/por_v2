@@ -163,7 +163,8 @@ fn prove_recursively(
 }
 
 /// Like prove_global, but accepts optional pre-generated nonces for deterministic proof generation.
-/// Nonces are automatically padded with zeros to match padded account count.
+/// Input nonces must match the unpadded account count; padded accounts use nonce=0 internally.
+/// Returns nonces truncated to the original (unpadded) account count so they round-trip.
 pub fn prove_global_with_nonces(
     mut ledger: Ledger,
     provided_nonces: Option<Vec<u64>>,
@@ -235,13 +236,18 @@ pub fn prove_global_with_nonces(
         for i in 0..chunk.len() {
             let userhash = ledger.hashes[count * BATCH_SIZE + i].clone();
 
-            // Use provided nonce or generate random one as security against brute force attacks
+            // Use provided nonce or generate random one as security against brute force attacks.
+            // Padded accounts use nonce=0 deterministically — matches the zero-padding behavior
+            // of the provided-nonces path (see nonces.resize above) so re-proving with the same
+            // real-account nonces yields the same root.
             // Note: This loop must remain sequential (not parallelized) to maintain the
             // correct index-to-account correspondence in the account_nonces vector.
             // Parallelization would cause nonces to be pushed in non-deterministic order.
+            let flat_index = count * BATCH_SIZE + i;
             let nonce = match &provided_nonces {
-                Some(nonces) => nonces[count * BATCH_SIZE + i],
-                None => rand::random::<u64>(),
+                Some(nonces) => nonces[flat_index],
+                None if flat_index < original_account_count => rand::random::<u64>(),
+                None => 0u64,
             };
             account_nonces.push(nonce);
 
@@ -376,6 +382,10 @@ pub fn prove_global_with_nonces(
     };
 
     log_success!("Created final proof successfully!");
+
+    // Return only the real-account nonces so callers can feed them back into
+    // prove_global_with_nonces without tripping the unpadded-count validation.
+    account_nonces.truncate(original_account_count);
 
     Ok((final_proof, merkle_tree, account_nonces))
 }
