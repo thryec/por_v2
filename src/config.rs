@@ -1,5 +1,4 @@
 use plonky2::{fri::{reduction_strategies::FriReductionStrategy, FriConfig}, plonk::{circuit_data::CircuitConfig, config::{GenericConfig, PoseidonGoldilocksConfig}}};
-use plonky2::field::types::Field64;
 
 // change size of each circuits here
 pub const BATCH_SIZE: usize = 512;
@@ -10,10 +9,19 @@ pub type C = PoseidonGoldilocksConfig;
 pub type F = <C as GenericConfig<D>>::F;
 pub type H = <C as GenericConfig<D>>::Hasher;
 
-// max possible integer value for a single account balance
-// this is used to make overflow check faster
-pub const MAX_ACCOUNT_BALANCE: u64 = (F::ORDER - 1) / 2 / BATCH_SIZE as u64;
-pub const MAX_ACCOUNT_BALANCE_BITS: usize = MAX_ACCOUNT_BALANCE.ilog2() as usize;
+// Circuit input bounds. These must satisfy
+//   MAX_ACCOUNT_BALANCE_BITS + MAX_ASSET_PRICE_BITS + log2(MAX_ASSET_COUNT) <= MAX_EQUITY_BITS < 64
+// so that the per-account equity sum fits in the Goldilocks field without wrap.
+// 24 + 32 + 7 = 63, and 2^63 < F::ORDER ≈ 2^64.
+pub const MAX_ACCOUNT_BALANCE_BITS: usize = 24;
+pub const MAX_ACCOUNT_BALANCE: u64 = (1u64 << MAX_ACCOUNT_BALANCE_BITS) - 1;
+pub const MAX_ASSET_PRICE_BITS: usize = 32;
+pub const MAX_ASSET_PRICE: u64 = (1u64 << MAX_ASSET_PRICE_BITS) - 1;
+pub const MAX_ASSET_COUNT: usize = 128;
+pub const MAX_EQUITY_BITS: usize = 63;
+// Recursive aggregation: RECURSIVE_SIZE * BATCH_SIZE * MAX_ACCOUNT_BALANCE
+// = 8 * 512 * 2^24 = 2^36, so 37 bits covers with 1 bit of margin.
+pub const MAX_RECURSIVE_BALANCE_SUM_BITS: usize = 37;
 
 // batch circuit config
 pub const BATCH_CIRCUIT_CONFIG: CircuitConfig = CircuitConfig {

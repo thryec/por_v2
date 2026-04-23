@@ -8,7 +8,6 @@ use plonky2::plonk::proof::ProofWithPublicInputs;
 use plonky2::plonk::prover::prove;
 use plonky2::util::serialization::gate_serialization::log::Level;
 use plonky2::util::timing::TimingTree;
-use crate::utils::circuit_helper::*;
 use crate::config::*;
 
 #[derive(Clone, Debug)]
@@ -28,19 +27,23 @@ pub struct BatchCircuit {
 
 impl BatchCircuit {
     pub fn new(asset_count: usize) -> BatchCircuit {
+        assert!(
+            asset_count <= MAX_ASSET_COUNT,
+            "asset_count must be <= {} to keep equity inside MAX_EQUITY_BITS (got {})",
+            MAX_ASSET_COUNT, asset_count
+        );
+
         let config = BATCH_CIRCUIT_CONFIG;
         let mut builder = CircuitBuilder::<F, D>::new(config);
-
-        // create a circuit that takes BATCH_SIZE inputs and check these constraints
-        // --> Calculate account equity (sum of "asset * price")
-        // --> Constraint account equity non-negativity
-        // --> Calculate sum of all assets of all accounts
 
         let mut accounts: Vec<Account> = Vec::new();
 
         let asset_prices_target = builder.add_virtual_targets(asset_count);
 
-        // create targets for each account
+        for price in &asset_prices_target {
+            builder.range_check(*price, MAX_ASSET_PRICE_BITS);
+        }
+
         for _ in 0..BATCH_SIZE {
             let asset_balances = builder.add_virtual_targets(asset_count);
             let userhash = builder.add_virtual_target_arr::<4>();
@@ -55,8 +58,26 @@ impl BatchCircuit {
             accounts.push(account);
         }
 
-        // create the non-negativy constraint
+        // Per-account equity constraint: balance_i × price_i summed across all assets
+        // must fit in MAX_EQUITY_BITS (63), which also enforces non-negativity since
+        // the only field values ≥ 2^63 are the wrap-around representations of negatives.
+        // Field safety relies on: MAX_ACCOUNT_BALANCE_BITS + MAX_ASSET_PRICE_BITS
+        //                         + log2(MAX_ASSET_COUNT) ≤ MAX_EQUITY_BITS < 64.
+        const _: () = {
+            assert!(
+                MAX_ACCOUNT_BALANCE_BITS
+                    + MAX_ASSET_PRICE_BITS
+                    + (MAX_ASSET_COUNT - 1).ilog2() as usize + 1
+                    <= MAX_EQUITY_BITS,
+                "equity bounds exceeded: widen MAX_EQUITY_BITS or tighten the component bounds"
+            );
+            assert!(MAX_EQUITY_BITS < 64, "equity bits must leave margin under Goldilocks");
+        };
         for account in &mut accounts {
+            for balance in &account.asset_balances {
+                builder.range_check(*balance, MAX_ACCOUNT_BALANCE_BITS);
+            }
+
             account.equity = account
                 .asset_balances
                 .iter()
@@ -65,19 +86,7 @@ impl BatchCircuit {
                     builder.mul_add(*balance, *value, acc)
                 });
 
-            // builder.range_check(account.equity, 62);
-            let is_negative = is_negative(&mut builder, account.equity);
-            builder.assert_bool(is_negative);
-
-
-            // CONSTRAINT: check if not overflowing
-            // this is a faster way to check if not overflowing
-            // we check if a single balance is not higher than MAX_ACCOUNT_BALANCE
-            // MAX_ACCOUNT_BALANCE is calculated based on the number of users in a batch circuit
-            // and the max possible integer value (we use 2^62)
-            let _ = account.asset_balances.iter().map(|balance| {
-                builder.range_check(*balance, MAX_ACCOUNT_BALANCE_BITS);
-            });
+            builder.range_check(account.equity, MAX_EQUITY_BITS);
         }
 
         
@@ -135,6 +144,17 @@ impl BatchCircuit {
         pw.set_target_arr(&self.asset_prices_target, &asset_prices_f)?;
 
         for (i, account) in self.account_targets.iter().enumerate() {
+            // Early validation for better error messages
+            // Note: This validates i64 input values but doesn't prevent malicious field
+            // representations. The real security enforcement is the 24-bit range check
+            // in the circuit, which will reject any out-of-bounds values (including
+            // negative values represented as large field elements).
+            anyhow::ensure!(
+                accounts[i].iter().all(|&b| b >= 0),
+                "account {} has negative balance (negative balances not supported in-circuit)",
+                i
+            );
+
             let balances_f: Vec<F> = accounts[i].iter().map(|&b| F::from_noncanonical_i64(b)).collect();
             pw.set_target_arr(&account.asset_balances, &balances_f)?;
 

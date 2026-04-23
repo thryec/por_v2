@@ -9,7 +9,6 @@ use plonky2::plonk::proof::{ProofWithPublicInputs, ProofWithPublicInputsTarget};
 use plonky2::plonk::prover::prove;
 use plonky2::util::serialization::gate_serialization::log::Level;
 use plonky2::util::timing::TimingTree;
-use crate::utils::circuit_helper::*;
 
 #[derive(Debug)]
 pub struct RecursiveCircuit {
@@ -70,26 +69,20 @@ impl RecursiveCircuit {
         let mut final_balances = Vec::new();
 
         // iterate through assets to sum all balances
+        const _: () = {
+            let batch_bits = (BATCH_SIZE - 1).ilog2() as usize + 1;
+            let recursive_bits = (RECURSIVE_SIZE - 1).ilog2() as usize + 1;
+            assert!(
+                batch_bits + recursive_bits + MAX_ACCOUNT_BALANCE_BITS <= MAX_RECURSIVE_BALANCE_SUM_BITS,
+                "recursive sum bounds exceeded: widen MAX_RECURSIVE_BALANCE_SUM_BITS or shrink BATCH_SIZE / RECURSIVE_SIZE / MAX_ACCOUNT_BALANCE_BITS"
+            );
+        };
         for i in 0..asset_count {
             final_balances.push(builder.zero());
             for inner_data in &inner_targets {
-                // sum all balances of the inner circuits
-                let new_summed_bal = builder.add(inner_data.asset_balances[i], final_balances[i]);
-
-                // CONSTRAINT: check if not overflowing
-                // the only way to overflow is if two positive numbers are added together and the result is negative
-                // since we allow overflows with negative numbers (negative numbers intentionally uses overflows)
-                let is_sum1_positive = is_positive(&mut builder, inner_data.asset_balances[i]);
-                let is_sum2_positive = is_positive(&mut builder, final_balances[i]);
-                let is_both_positive = builder.and(is_sum1_positive, is_sum2_positive);
-                let is_result_negative = is_negative(&mut builder, new_summed_bal);
-                
-                let is_overflow = builder.and(is_both_positive, is_result_negative);
-                let is_not_overflow = builder.not(is_overflow);
-                builder.assert_bool(is_not_overflow);
-
-                final_balances[i] = new_summed_bal;
+                final_balances[i] = builder.add(inner_data.asset_balances[i], final_balances[i]);
             }
+            builder.range_check(final_balances[i], MAX_RECURSIVE_BALANCE_SUM_BITS);
         }
 
         // get the asset prices
