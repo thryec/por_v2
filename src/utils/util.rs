@@ -15,6 +15,60 @@ use plonky2::{
 use chrono::{DateTime, Utc};
 
 
+/// Validate that a ledger's balances, prices, and asset count fit the circuit's
+/// in-field bounds. Returns a precise error identifying the first offender so
+/// callers fail fast instead of hitting plonky2's opaque "Wire set twice" panic
+/// during proving.
+pub fn validate_ledger_bounds(
+    account_balances: &[Vec<i64>],
+    asset_prices: &[u64],
+    asset_count: usize,
+) -> Result<()> {
+    if asset_count > MAX_ASSET_COUNT {
+        anyhow::bail!(
+            "asset_count {} exceeds MAX_ASSET_COUNT {}; widen MAX_ASSET_COUNT (affects MAX_EQUITY_BITS budget) or reduce the asset set",
+            asset_count, MAX_ASSET_COUNT
+        );
+    }
+    if asset_prices.len() != asset_count {
+        anyhow::bail!(
+            "asset_prices length {} does not match asset_count {}",
+            asset_prices.len(), asset_count
+        );
+    }
+    for (i, price) in asset_prices.iter().enumerate() {
+        if *price > MAX_ASSET_PRICE {
+            anyhow::bail!(
+                "asset_prices[{}] = {} exceeds MAX_ASSET_PRICE {} (2^{} - 1). Rescale prices to fewer decimals before building the ledger.",
+                i, price, MAX_ASSET_PRICE, MAX_ASSET_PRICE_BITS
+            );
+        }
+    }
+    for (acct_idx, balances) in account_balances.iter().enumerate() {
+        if balances.len() != asset_count {
+            anyhow::bail!(
+                "account_balances[{}] has {} entries, expected asset_count {}",
+                acct_idx, balances.len(), asset_count
+            );
+        }
+        for (asset_idx, balance) in balances.iter().enumerate() {
+            if *balance < 0 {
+                anyhow::bail!(
+                    "account_balances[{}][{}] = {} is negative; negative balances are not supported by this circuit. Encode signed positions externally if borrowing support is required.",
+                    acct_idx, asset_idx, balance
+                );
+            }
+            if (*balance as u64) > MAX_ACCOUNT_BALANCE {
+                anyhow::bail!(
+                    "account_balances[{}][{}] = {} exceeds MAX_ACCOUNT_BALANCE {} (2^{} - 1). Rescale balances to fewer decimals before building the ledger.",
+                    acct_idx, asset_idx, balance, MAX_ACCOUNT_BALANCE, MAX_ACCOUNT_BALANCE_BITS
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 // NEED TO ADD PADDING TO RECURSIVE TREES
 
 // pad accounts to have a multiple of BATCH_SIZE

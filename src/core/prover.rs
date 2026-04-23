@@ -176,6 +176,10 @@ pub fn prove_global_with_nonces(
         return Err(anyhow::anyhow!("Ledger cannot be empty"));
     }
 
+    // Validate balances / prices / asset_count fit in-circuit bounds. Fails fast
+    // with an actionable error instead of the opaque plonky2 witness error.
+    validate_ledger_bounds(&ledger.account_balances, &ledger.asset_prices, asset_count)?;
+
     // Validate nonces count matches account count before padding
     if let Some(ref nonces) = provided_nonces {
         if nonces.is_empty() {

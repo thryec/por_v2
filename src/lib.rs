@@ -106,6 +106,9 @@ pub fn build_tree_only(ledger: &Ledger, nonces: &[u64]) -> Result<(MerkleTree, V
         return Err(anyhow::anyhow!("Ledger and nonces cannot be empty"));
     }
 
+    // Match prove_global_with_nonces so the two paths reject the same inputs.
+    utils::util::validate_ledger_bounds(&ledger.account_balances, &ledger.asset_prices, asset_count)?;
+
     // Store hash length before any modifications
     let hash_len = ledger.hashes[0].len();
     if nonces.len() != ledger.hashes.len() {
