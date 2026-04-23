@@ -63,14 +63,30 @@ To execute it, first you need to generate the input file (`private_ledger.json`)
 ```
 
 **Assets**
-We have a limitation in the circuit that all the numbers are represented in 64-bit integers (actually it must be inside the Goldilocks Field). That means that the final user USD balance and the final asset balances must be represented in 64-bit integers. This is why we must round the asset prices and asset balances. The rounding can be made different depending on the asset (e.g: You can't round BTC to only 2 balance decimals --> 0.01 BTC is substantial amount of money), this is why you must provide the `usdt_decimals` and the `balance_decimals` for each asset:
+All values flow through the Goldilocks prime field (modulus ≈ 2^64). To keep per-account equity from silently wrapping during `balance * price` and its summation, the circuit enforces explicit bit budgets on every input. These budgets are defined in `src/config.rs`:
 
-- `usdt_decimals` --> decimals of the USD price of the asset (e.g: $200040 and 2 decimals --> $2000.40)
-- `balance_decimals` --> decimals of the asset user balance (e.g 4761 ETH and 4 decimals --> 0.4761 ETH)
+| Bound | Default | Meaning |
+|---|---|---|
+| `MAX_ACCOUNT_BALANCE_BITS` | 24 | Max 2^24 - 1 = 16,777,215 balance units per asset per account |
+| `MAX_ASSET_PRICE_BITS` | 32 | Max 2^32 - 1 ≈ 4.3B price units per asset |
+| `MAX_ASSET_COUNT` | 128 | Max number of assets per ledger |
+| `MAX_EQUITY_BITS` | 63 | Max per-account equity sum (balance * price summed across assets) |
+| `MAX_RECURSIVE_BALANCE_SUM_BITS` | 37 | Max per-asset balance summed across the full recursive tree |
 
-> WARNING: The sum of `usdt_decimals` and `balance_decimals` must be the same for all assets. Otherwise we will be comparing different USD decimals in the circuit and the non-negativity proof will be wrong. (e.g: `usdt_decimals = 2`; `balance_decimals = 4`; all `usdt_decimals + balance_decimals` must be 6)
+The numbers close: `24 + 32 + log2(128) = 63 < 64`, and a compile-time assertion in the circuit rejects any config change that would break this.
 
-Asset prices are used to verify non-negativity of each user. We verify if the USD balance of the user is not negative.
+You must provide `usdt_decimals` and `balance_decimals` for each asset so your raw price and balance integers fit the above caps:
+
+- `usdt_decimals` — decimals of the USD price (e.g. 2 decimals: `$200040` stored → `$2000.40` displayed)
+- `balance_decimals` — decimals of the user balance (e.g. 4 decimals: `4761 ETH` stored → `0.4761 ETH` displayed)
+
+Rescale before building the ledger. Prices above 2^32 or balances above 2^24 are rejected at `prove_*` entry with a message identifying the offender — the circuit won't silently wrap the way pre-C4 versions did.
+
+> WARNING: The sum of `usdt_decimals` and `balance_decimals` must be the same for all assets. Otherwise the non-negativity check compares equities scaled differently. (e.g. `usdt_decimals = 2`, `balance_decimals = 4` → sum = 6, all assets must hit 6.)
+
+Asset prices are used to verify non-negativity of each user. `range_check(equity, MAX_EQUITY_BITS)` enforces that the summed equity cannot be a wrap-around encoding of a negative value.
+
+> **Borrowing / negative balances are not supported by this circuit.** `account_balances` is declared `Vec<Vec<i64>>` for compatibility, but any entry < 0 is rejected. If you need to track short positions, represent them externally; the PoR circuit only proves non-negative equity over non-negative balances.
 
 **Accounts**
 
@@ -86,7 +102,7 @@ Asset prices are used to verify non-negativity of each user. We verify if the US
 }
 ```
 
-The balance should follow the decimals standard explained above (e.g: 12000 BTC and 4 decimals --> 1.2000 BTC). Also, it is possible for the asset balance be negative (when user is borrowing that asset or whatever), however, the final USD balance must be positive (ensured by non-negativity proof).
+The balance should follow the decimals standard explained above (e.g: 12000 BTC and 4 decimals --> 1.2000 BTC). Balances must be non-negative — see the borrowing note in the Assets section above.
 
 
 #### Output
