@@ -1,5 +1,6 @@
-use crate::{config::*, utils::util::hash_n_subhashes, types::*};
-use plonky2::plonk::config::GenericHashOut;
+use crate::{config::*, utils::util::{hash_account, hash_n_subhashes}, types::*};
+use plonky2::hash::poseidon::PoseidonHash;
+use plonky2::plonk::config::{GenericHashOut, Hasher};
 use serde::{Deserialize, Serialize};
 use crate::custom_serializer::base64;
 
@@ -171,42 +172,100 @@ impl MerkleTree {
         None
     }
 
-    fn verify_recursive(root_node: &Node) -> bool{
-        // check if the node is a leaf
-        if root_node.children.is_none() {
-            return true;
+    /// Canonical empty-subtree hash per internal depth. Must match the hashes
+    /// `build_tree_only` and the empty-proof public inputs in `core::prover`
+    /// assign to padding nodes — drift between writers and this reader
+    /// silently breaks honest-tree verification.
+    pub(crate) fn compute_empty_hashes(
+        asset_count: usize,
+        leaf_depth: usize,
+    ) -> Option<Vec<Vec<u8>>> {
+        if leaf_depth < 2 {
+            return None;
         }
 
-        // check if the node has children
-        if let Some(ref children) = root_node.children {
-            for child in children {
-                if !Self::verify_recursive(child) {
-                    return false;
-                }
-            }
+        // `hash_account` slices the userhash into 4x16 hex chunks; 64 is the
+        // only length that does not panic.
+        let empty_leaf = hash_account(
+            &vec![0i64; asset_count],
+            &"0".repeat(64),
+            0u64,
+        );
+
+        let mut concat: Vec<F> = Vec::with_capacity(BATCH_SIZE * empty_leaf.elements.len());
+        for _ in 0..BATCH_SIZE {
+            concat.extend_from_slice(&empty_leaf.elements);
+        }
+        let empty_batch = PoseidonHash::hash_no_pad(&concat).to_bytes();
+
+        let mut empty = vec![Vec::new(); leaf_depth];
+        empty[leaf_depth - 1] = empty_batch.clone();
+
+        let mut cur = empty_batch;
+        for d in (1..leaf_depth - 1).rev() {
+            let inputs: Vec<Vec<u8>> = (0..RECURSIVE_SIZE).map(|_| cur.clone()).collect();
+            cur = hash_n_subhashes::<F, D>(&inputs).to_bytes();
+            empty[d] = cur.clone();
         }
 
-        // check if the node has a hash
-        if root_node.hash.is_none() {
-            return false
-        }
-
-        // verify if the hash is the same as the hash of the children (Poseidon)
-        let children_hashes = root_node.children.as_ref().unwrap().iter()
-            .filter_map(|child| child.hash.clone())
-            .collect::<Vec<_>>();
-
-        let hash = hash_n_subhashes::<F, D>(&children_hashes).to_bytes();
-        if root_node.hash.as_ref().unwrap() != &hash {
-            return false
-        }
-
-        true
+        Some(empty)
     }
 
-    pub fn verify(&self) -> bool {
-        // check if the tree is a valid merkle tree
-        Self::verify_recursive(&self.root)
+    fn verify_recursive<'a>(
+        node: &'a Node,
+        current_depth: usize,
+        leaf_depth: usize,
+        empty_hashes: &[Vec<u8>],
+    ) -> Option<&'a Vec<u8>> {
+        let node_hash = node.hash.as_ref()?;
+
+        // Leaf hash correctness is established by the ZK proof, not here.
+        if current_depth == leaf_depth {
+            return node.children.is_none().then_some(node_hash);
+        }
+
+        match &node.children {
+            // A `children=None` stub carrying an arbitrary hash is the
+            // hollow-tree attack; accept only when the hash matches the
+            // canonical empty-subtree hash for this depth, and never at
+            // the root.
+            None => {
+                if current_depth == 1 {
+                    return None;
+                }
+                let expected = empty_hashes.get(current_depth)?;
+                (node_hash == expected).then_some(node_hash)
+            }
+            // Strict child-hash collection — no `filter_map`; a missing child
+            // hash must reject the parent.
+            Some(children) => {
+                let expected_arity = if current_depth == leaf_depth - 1 {
+                    BATCH_SIZE
+                } else {
+                    RECURSIVE_SIZE
+                };
+                if children.len() != expected_arity {
+                    return None;
+                }
+                let mut child_hashes: Vec<Vec<u8>> = Vec::with_capacity(children.len());
+                for child in children {
+                    let h = Self::verify_recursive(child, current_depth + 1, leaf_depth, empty_hashes)?;
+                    child_hashes.push(h.clone());
+                }
+                let computed = hash_n_subhashes::<F, D>(&child_hashes).to_bytes();
+                (&computed == node_hash).then_some(node_hash)
+            }
+        }
+    }
+
+    /// Verify the tree's structural integrity for the given `asset_count`.
+    /// Does not compare the root hash against any external commitment —
+    /// callers must do that separately.
+    pub fn verify(&self, asset_count: usize) -> bool {
+        let Some(empty) = Self::compute_empty_hashes(asset_count, self.depth) else {
+            return false;
+        };
+        Self::verify_recursive(&self.root, 1, self.depth, &empty).is_some()
     }
 
     pub fn prove_inclusion(&self, path: Vec<usize>) -> MerkleProof {

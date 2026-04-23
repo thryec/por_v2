@@ -23,9 +23,10 @@ fn test_child_verification_failure_propagates() {
     // Manually construct tree
     let tree = plonky2_por::merkle_tree::MerkleTree { root, depth: 2 };
 
-    // Without the C3 fix, this would PASS (child failure ignored, root hash matches)
-    // With the C3 fix, this FAILS (child failure propagates)
-    assert!(!tree.verify(), "invalid child hash must propagate verification failure");
+    // Post F-HOLLOW-TREE this rejects on arity first (root has 1 child,
+    // not BATCH_SIZE); the C3 hash-propagation path with canonical arity is
+    // covered in `hollow_tree_prevention_test::test_c3_style_hash_propagation_with_canonical_arity`.
+    assert!(!tree.verify(1), "invalid child hash must propagate verification failure");
 
     println!("C3 fix verified: child verification failures propagate to root");
 }

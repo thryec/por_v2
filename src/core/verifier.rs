@@ -201,7 +201,7 @@ pub fn verify_root(final_proof: FinalProof, merkle_tree: MerkleTree) {
     // 6. verify the merkle tree
     log_info!("Verifying merkle tree...");
     assert!(
-        merkle_tree.verify(),
+        merkle_tree.verify(asset_count),
         "{}",
         format_error("Merkle tree verification failed")
     );
