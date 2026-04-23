@@ -402,14 +402,16 @@ mod build_tree_tests {
     use super::*;
 
     fn create_test_ledger(num_accounts: usize) -> Ledger {
+        // Values sized to fit the circuit's in-field bounds:
+        //   price * balance * num_accounts < 2^MAX_EQUITY_BITS.
+        // Using 6-decimal prices ($1.000000, $2.000000) keeps everything far under the cap.
         let mut hashes = Vec::new();
         let mut balances = Vec::new();
 
         for i in 0..num_accounts {
-            // Create deterministic but unique hashes (64 hex chars, no 0x prefix)
             let hash = format!("{:064x}", i + 1);
             hashes.push(hash);
-            balances.push(vec![1_000_000i64 * (i as i64 + 1), 500_000i64 * (i as i64 + 1)]);
+            balances.push(vec![1_000i64 * (i as i64 + 1), 500i64 * (i as i64 + 1)]);
         }
 
         Ledger {
@@ -419,10 +421,10 @@ mod build_tree_tests {
             ],
             hashes,
             account_balances: balances,
-            asset_prices: vec![1_000_000_000_000_000_000u64, 2_000_000_000_000_000_000u64],
+            asset_prices: vec![1_000_000u64, 2_000_000u64],
             asset_decimals: vec![
-                LedgerDecimals { usdt_decimals: 18, balance_decimals: 6 },
-                LedgerDecimals { usdt_decimals: 18, balance_decimals: 6 },
+                LedgerDecimals { usdt_decimals: 6, balance_decimals: 6 },
+                LedgerDecimals { usdt_decimals: 6, balance_decimals: 6 },
             ],
             timestamp: 1700000000,
         }

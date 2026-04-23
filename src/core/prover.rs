@@ -591,6 +591,7 @@ mod tests {
     use crate::types::LedgerDecimals;
 
     fn create_test_ledger() -> Ledger {
+        // Values sized to fit the circuit's in-field bounds (see src/config.rs).
         Ledger {
             asset_names: vec!["0x0000000000000000000000000000000000000001".to_string()],
             hashes: vec![
@@ -598,12 +599,12 @@ mod tests {
                 "b1c2d3e4f5a0b1c2d3e4f5a0b1c2d3e4f5a0b1c2d3e4f5a0b1c2d3e4f5a0b1c2".to_string(),
             ],
             account_balances: vec![
-                vec![1_000_000i64],
-                vec![2_000_000i64],
+                vec![1_000i64],
+                vec![2_000i64],
             ],
-            asset_prices: vec![1_000_000_000_000_000_000u64], // $1 with 18 decimals
+            asset_prices: vec![1_000_000u64], // $1 with 6 decimals
             asset_decimals: vec![LedgerDecimals {
-                usdt_decimals: 18,
+                usdt_decimals: 6,
                 balance_decimals: 6,
             }],
             timestamp: 1700000000,
